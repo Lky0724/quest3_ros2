@@ -14,6 +14,11 @@ Unity project for Meta Quest 3, built on the Unity XR VR template, that integrat
 - `Assets/HeadPoseToGarmiPublisher.cs` — publishes headset pose to the Garmi robot
 - `Assets/ROSStereoSubscriber.cs` — subscribes to and renders the stereo camera feed from ROS2
 - `Assets/VRNumpad.cs` — in-VR numeric input
+- `Assets/GripperTeleop/` — left/right gripper teleoperation for qb SoftHand Research or Franka Hand (selectable per side in VR): controller trigger or hand tracking (pinch / grasp), with an in-VR panel. Topics and message formats: [`docs/Gripper_ROS_Interface.md`](docs/Gripper_ROS_Interface.md)
+
+## Docs
+
+Notes and plans are in [`docs/`](docs/): development notes, ADB setup for Quest 3, the gripper teleoperation plan and its ROS interface. The robot-side ROS 2 code is developed in GARMI's own ROS 2 repository.
 
 ## Getting started
 

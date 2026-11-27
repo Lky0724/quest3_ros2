@@ -1602,6 +1602,8 @@ GameObject:
   - component: {fileID: 619153807}
   - component: {fileID: 619153806}
   - component: {fileID: 619153808}
+  - component: {fileID: 619153810}
+  - component: {fileID: 619153809}
   m_Layer: 0
   m_Name: ROS_Manager
   m_TagString: Untagged
@@ -1653,6 +1655,57 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   targetInputField: {fileID: 842600530}
+--- !u!114 &619153809
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 619153805}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 315032a6d93288c2c9bf39dac31b3ca1, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  localPosition: {x: 0, y: 0.85, z: 0.5}
+  localEulerAngles: {x: 45, y: 0, z: 0}
+  unitSize: 0.001
+  refreshInterval: 0.1
+--- !u!114 &619153810
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 619153805}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ae42ab86ba67345048428373ec935703, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  ros: {fileID: 1222996824}
+  leftCommandTopic: /garmi/left_gripper/command
+  rightCommandTopic: /garmi/right_gripper/command
+  publishRateHz: 50
+  publishSource: 1
+  leftSourceTopic: /garmi/left_gripper/teleop_source
+  rightSourceTopic: /garmi/right_gripper/teleop_source
+  sourceHeartbeatHz: 2
+  enableOnStart: 0
+  defaultLeftHandMode: 0
+  defaultRightHandMode: 0
+  signal:
+    pinchOpenDistance: 0.08
+    pinchClosedDistance: 0.015
+    graspOpenCurl: 0.15
+    graspClosedCurl: 0.85
+    handMinCutoff: 1
+    handBeta: 0.5
+    deadband: 0.05
+    maxRatePerSecond: 3
+    catchOnSourceChange: 1
+    catchTolerance: 0.08
+    reacquireGraceSeconds: 0.3
 --- !u!1 &693932461
 GameObject:
   m_ObjectHideFlags: 0
