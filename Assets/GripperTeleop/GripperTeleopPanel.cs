@@ -10,7 +10,7 @@ using UnityEngine.XR.Interaction.Toolkit.UI;
 // World-space panel for GripperTeleopPublisher: live status of both grippers, a scrolling plot per gripper
 // (detected input vs. command actually sent), a teleop on/off button, and per hand a pinch/grasp mode button
 // and a gripper type button (qb SoftHand / Franka Hand). Built at runtime and placed relative to the XR Origin,
-// low in front of the user so the pointing rays don't cross it during normal teleoperation.
+// in front of the user below eye level, tilted up.
 // Labels are ASCII only: the default TMP font has no CJK glyphs.
 //
 //              Gripper teleop
@@ -24,9 +24,9 @@ using UnityEngine.XR.Interaction.Toolkit.UI;
 public class GripperTeleopPanel : MonoBehaviour
 {
     [Header("Placement (relative to the XR Origin, which sits on the floor)")]
-    public Vector3 localPosition = new Vector3(0f, 0.85f, 0.5f);
+    public Vector3 localPosition = new Vector3(0f, 1.0f, 0.5f);
     [Tooltip("Positive X tilts the panel's face up toward the user")]
-    public Vector3 localEulerAngles = new Vector3(45f, 0f, 0f);
+    public Vector3 localEulerAngles = new Vector3(40f, 0f, 0f);
     [Tooltip("World size of one canvas unit: 0.001 = 1 mm, so the panel is 0.56 m wide (0.55 m tall with plots, 0.4 m without)")]
     public float unitSize = 0.001f;
     public float refreshInterval = 0.1f;
@@ -244,7 +244,7 @@ public class GripperTeleopPanel : MonoBehaviour
 
     // Two lines per gripper:
     //   L qb SoftHand PINCH [########--] 0.78
-    //     3.2cm  aim 0.92
+    //     3.2cm  aim 0.92            (or "menu pose: open only" / "menu pinch: held" / "match 0.40")
     //   R Franka Hand CTRL  [##--------] 0.21 OPEN
     //     trig 0.21
     private void AppendChannel(char side, GripperChannel c)
@@ -289,7 +289,11 @@ public class GripperTeleopPanel : MonoBehaviour
                 break;
         }
 
-        if (c.Source != GripperInputSource.None && !c.IsEngaged)
+        if (c.SystemHold == SystemGestureHold.OpenOnly)
+            sb.Append("  <color=#ff9900>menu pose: open only</color>");
+        else if (c.SystemHold == SystemGestureHold.Frozen)
+            sb.Append("  <color=#ff9900>menu pinch: held</color>");
+        else if (c.Source != GripperInputSource.None && !c.IsEngaged)
             sb.Append("  <color=#ffaa00>match ").Append(c.Target.ToString("0.00")).Append("</color>");
         else if (!float.IsNaN(c.MetaPinchStrength) && c.Source != GripperInputSource.Controller)
             sb.Append("  <color=#888888>aim ").Append(c.MetaPinchStrength.ToString("0.00")).Append("</color>");
@@ -338,11 +342,12 @@ public class GripperTeleopPanel : MonoBehaviour
             string legend =
                 $"<color=#{Hex(GripperSignalPlot.InputColor)}>== input</color>   " +
                 $"<color=#{Hex(GripperSignalPlot.SentColor)}>== sent</color>   " +
-                $"<color=#{Hex(GripperSignalPlot.NotSentColor)}>== not sent</color>      band: " +
-                $"<color=#{Hex(GripperSignalPlot.ControllerColor)}>ctrl</color>  " +
-                $"<color=#{Hex(GripperSignalPlot.PinchColor)}>pinch</color>  " +
-                $"<color=#{Hex(GripperSignalPlot.GraspColor)}>grasp</color>  " +
-                $"<color=#{Hex(GripperSignalPlot.NoneColor)}>none</color>      last {seconds:0} s";
+                $"<color=#{Hex(GripperSignalPlot.NotSentColor)}>== not sent</color>   " +
+                $"<color=#{Hex(GripperSignalPlot.SystemHoldColor)}>## menu</color>   band: " +
+                $"<color=#{Hex(GripperSignalPlot.ControllerColor)}>ctrl</color> " +
+                $"<color=#{Hex(GripperSignalPlot.PinchColor)}>pinch</color> " +
+                $"<color=#{Hex(GripperSignalPlot.GraspColor)}>grasp</color> " +
+                $"<color=#{Hex(GripperSignalPlot.NoneColor)}>none</color>   {seconds:0} s";
             CreateText(panel.transform, "Plot Legend", legend, 13f, FontStyles.Normal,
                 TextAlignmentOptions.Left, new Vector2(0f, top - 392f), new Vector2(ContentWidth, 22f));
         }

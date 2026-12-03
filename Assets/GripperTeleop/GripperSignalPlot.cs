@@ -7,6 +7,7 @@ using UnityEngine.UI;
 //   yellow        command actually published to ROS
 //   grey          command computed but not sent (teleop off, not connected, ...)
 //   bottom band   input source: blue controller, green pinch, purple grasp, red none
+//   orange shade  output limited by the Meta menu gesture (pinch: open only, grasp: held)
 //   thin lines    0 and 1; orange: Franka open / close thresholds (Franka Hand only)
 public class GripperSignalPlot
 {
@@ -23,6 +24,8 @@ public class GripperSignalPlot
     public static readonly Color32 ControllerColor = new Color32(60, 120, 255, 255);
     public static readonly Color32 PinchColor = new Color32(60, 200, 90, 255);
     public static readonly Color32 GraspColor = new Color32(180, 90, 220, 255);
+    public static readonly Color32 SystemHoldColor = new Color32(255, 140, 0, 255);
+    private static readonly Color32 SystemHoldBackground = new Color32(70, 40, 5, 235);
     private static readonly Color32 Background = new Color32(16, 16, 20, 235);
     private static readonly Color32 GridColor = new Color32(70, 70, 80, 255);
     private static readonly Color32 ThresholdColor = new Color32(130, 90, 40, 255);
@@ -62,8 +65,9 @@ public class GripperSignalPlot
     /// <param name="sentValue">The published value (Franka: 1 = close, 0 = open).</param>
     public void AddSample(GripperChannel channel, bool sent, float sentValue, GripperSignalSettings settings)
     {
+        Color32 background = channel.SystemHold != SystemGestureHold.None ? SystemHoldBackground : Background;
         for (int y = 0; y < Height; y++)
-            column[y] = Background;
+            column[y] = background;
         column[ToY(0f)] = GridColor;
         column[ToY(1f)] = GridColor;
         if (channel.GripperType == GripperType.FrankaHand)

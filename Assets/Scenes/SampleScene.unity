@@ -1667,8 +1667,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 315032a6d93288c2c9bf39dac31b3ca1, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  localPosition: {x: 0, y: 0.85, z: 0.5}
-  localEulerAngles: {x: 45, y: 0, z: 0}
+  localPosition: {x: 0, y: 1, z: 0.5}
+  localEulerAngles: {x: 40, y: 0, z: 0}
   unitSize: 0.001
   refreshInterval: 0.1
 --- !u!114 &619153810

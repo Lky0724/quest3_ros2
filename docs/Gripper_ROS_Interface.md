@@ -1,6 +1,6 @@
 # 夹爪遥操作 ROS 接口：Quest 3 → GARMI
 
-> 接口版本 **v1** · 2026-11-27
+> 接口版本 **v1.1** · 2026-12-03
 > Unity 端实现：`Assets/GripperTeleop/GripperTeleopPublisher.cs`（本仓库）
 > GARMI 端实现：在 GARMI 的 ROS 2 仓库中开发（不在本仓库）
 
@@ -74,12 +74,12 @@ bool data       # true = 闭合（grasp），false = 张开（open）
 
 | 值 | 含义 |
 |---|---|
-| `0` | 无有效输入，command 保持不变（手不在视野内、做了 Meta 系统手势、手柄和手都未被追踪） |
+| `0` | 无有效输入，command 保持不变（手不在视野内、手柄和手都未被追踪、Meta 菜单打开时 app 失去输入焦点） |
 | `1` | 手柄扳机 |
 | `2` | 手部追踪：捏合（拇指–食指距离） |
 | `3` | 手部追踪：握拳（四指弯曲度） |
 
-仅供显示和记录，**控制逻辑不需要它**。注意：切换输入源后，在新输入“追上”保持值之前，这里已经显示新的来源，但 command 仍是保持值。
+仅供显示和记录，**控制逻辑不需要它**。注意：切换输入源后，在新输入“追上”保持值之前，这里已经显示新的来源，但 command 仍是保持值。同样，惯用手做 Meta 系统手势（掌心朝向头显）期间这里仍是 `2` / `3`，但 command 可能被限制为只张不合或保持不变。
 
 ### 3.4 `<ns>/gripper_type` — `std_msgs/String`
 
@@ -180,3 +180,4 @@ ros2 topic echo /garmi/left_gripper/teleop_source
 | 版本 | 日期 | 内容 |
 |---|---|---|
 | v1 | 2026-11-27 | 初版：qb SoftHand（Float64 闭合度）与 Franka Hand（Bool 开/合）按类型分话题；`teleop_source`、`gripper_type` 状态话题 |
+| v1.1 | 2026-12-03 | 话题和消息类型不变。Meta 系统手势不再让 `teleop_source` 变为 `0`；只有惯用手受限（捏合模式只张不合，握拳模式在菜单捏合时保持） |

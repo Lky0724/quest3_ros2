@@ -26,6 +26,15 @@ public enum GripperType
     FrankaHand = 1,  // open / close only, std_msgs/Bool on .../franka_hand/command
 }
 
+// How the Meta system gesture limits a hand's output. Only the hand that owns the Meta menu is affected
+// (the dominant hand); the other hand's palm pinch is just the app's menu button and is not blocked.
+public enum SystemGestureHold
+{
+    None = 0,
+    OpenOnly = 1,  // pinch mode, palm toward the headset: the next pinch would press the Meta button
+    Frozen = 2,    // grasp mode while the Meta button pinch is registered
+}
+
 public static class GripperTypeExtensions
 {
     // String published on .../gripper_type, also the topic sub-namespace
@@ -75,6 +84,13 @@ public class GripperSignalSettings
     [Tooltip("A loss of the same source shorter than this (s) is treated as a flicker: no catch needed")]
     public float reacquireGraceSeconds = 0.3f;
 
+    [Header("Meta system gesture (palm toward the headset + pinch: Meta menu, pinch and hold: recenter)")]
+    [Tooltip("Keep the Meta menu / recenter pinch of the dominant hand from moving its gripper, without dropping the hand input. " +
+             "Pinch mode: while the palm faces the headset the gripper can open but not close. " +
+             "Grasp mode: the output is held only while the menu pinch itself is registered. " +
+             "The other hand's palm pinch is only the app's menu button (unused) and is never blocked.")]
+    public bool guardSystemGesture = true;
+
     [Header("Franka Hand: open / close only, with hysteresis on the closure")]
     [Tooltip("Closure at or above this commands close (grasp)")]
     [Range(0.5f, 1f)] public float frankaCloseThreshold = 0.7f;
@@ -110,6 +126,12 @@ public class GripperChannel : IDisposable
     public float Measure { get; private set; } = float.NaN;
     // The runtime's own index pinch strength (Meta Hand Tracking Aim), for comparison only; NaN if unavailable
     public float MetaPinchStrength { get; private set; } = float.NaN;
+    // Meta system gesture in progress on this hand (palm toward the headset, or its pinch not yet released)
+    public bool SystemGestureActive { get; private set; }
+    // This hand owns the Meta menu / recenter gesture (the dominant hand; Quest default: right)
+    public bool OwnsSystemMenu => Handedness == systemMenuHand;
+    // How the system gesture currently limits the output (see SystemGestureHold)
+    public SystemGestureHold SystemHold { get; private set; }
     // Seconds since the last valid input while the output is being held
     public float HoldSeconds => Source == GripperInputSource.None && HasValue ? Time.unscaledTime - lastValidTime : 0f;
 
@@ -130,8 +152,12 @@ public class GripperChannel : IDisposable
     private readonly OneEuroFilter handFilter = new OneEuroFilter();
 
     private GripperInputSource lastValidSource = GripperInputSource.None;
+    private SystemGestureHold lastValidHold = SystemGestureHold.None;
     private float lastValidTime = float.NegativeInfinity;
     private float catchSign;
+
+    // Reported by the runtime through the DominantHand aim flag of the dominant hand; shared by both channels
+    private static Handedness systemMenuHand = Handedness.Right;
 
     public GripperChannel(Handedness handedness, HandTrackingMode handMode, GripperType gripperType)
     {
@@ -168,7 +194,8 @@ public class GripperChannel : IDisposable
 
     public void Update(XRHandSubsystem hands, GripperSignalSettings s, float time, float deltaTime)
     {
-        MetaPinchStrength = ReadMetaAim(out bool systemGesture);
+        MetaAimFlags aimFlags = ReadMetaAim();
+        UpdateSystemGesture(aimFlags);
 
         // 1. Pick the source: controller first, then the tracked hand
         var source = GripperInputSource.None;
@@ -181,8 +208,8 @@ public class GripperChannel : IDisposable
             measure = triggerAction.ReadValue<float>();
             raw = measure;
         }
-        // Palm-toward-face pinch opens the Meta system menu: not a gripper command
-        else if (!systemGesture && hands != null && TryReadHand(hands, s, out measure, out raw))
+        // The hand stays a valid source during the Meta system gesture; step 4 limits what it may do
+        else if (hands != null && TryReadHand(hands, s, out measure, out raw))
         {
             source = HandMode == HandTrackingMode.Pinch ? GripperInputSource.HandPinch : GripperInputSource.HandGrasp;
         }
@@ -194,7 +221,9 @@ public class GripperChannel : IDisposable
         {
             // Hold the last output: a hand leaving the cameras' view must not open the gripper.
             // IsEngaged is kept, so a flicker shorter than the grace period resumes directly.
+            // (When the Meta menu opens, the app loses input focus and the hands end up here too.)
             Target = float.NaN;
+            SystemHold = SystemGestureHold.None;
             return;
         }
 
@@ -213,16 +242,35 @@ public class GripperChannel : IDisposable
         float target = Mathf.InverseLerp(s.deadband, 1f - s.deadband, raw);
         Target = target;
 
-        // 4. Takeover and rate limit
+        // 4. Meta system gesture on the hand that owns the Meta menu: the pinch that opens the menu
+        //    (or recenters when held) must not move the gripper
+        var hold = SystemGestureHold.None;
+        if (s.guardSystemGesture && source != GripperInputSource.Controller && SystemGestureActive && OwnsSystemMenu)
+        {
+            if (source == GripperInputSource.HandPinch)
+                hold = SystemGestureHold.OpenOnly;  // the menu pinch is a closing pinch: block closing as soon as the palm turns
+            else if ((aimFlags & MetaAimFlags.IndexPinching) != 0)
+                hold = SystemGestureHold.Frozen;    // a fist is fine; only the registered menu pinch is held
+        }
+        SystemHold = hold;
+
+        // 5. Takeover and rate limit
         if (!HasValue)
         {
+            // The very first value must not come from a menu pinch
+            if (hold != SystemGestureHold.None)
+            {
+                Remember(source, hold, time);
+                return;
+            }
             HasValue = true;
             Output = target;
             IsEngaged = true;
             FrankaClosed = Output >= 0.5f;
         }
-        else if (!continuing)
+        else if (!continuing || (lastValidHold != SystemGestureHold.None && hold == SystemGestureHold.None))
         {
+            // New source, or the system gesture just ended: the input may have moved away from the held output
             IsEngaged = !s.catchOnSourceChange || Mathf.Abs(target - Output) <= s.catchTolerance;
             catchSign = Mathf.Sign(target - Output);
         }
@@ -233,18 +281,42 @@ public class GripperChannel : IDisposable
             IsEngaged = true;
         }
 
-        if (IsEngaged)
-            Output = Mathf.MoveTowards(Output, target, s.maxRatePerSecond * deltaTime);
+        if (IsEngaged && hold != SystemGestureHold.Frozen)
+        {
+            float next = Mathf.MoveTowards(Output, target, s.maxRatePerSecond * deltaTime);
+            Output = hold == SystemGestureHold.OpenOnly ? Mathf.Min(next, Output) : next;
+        }
 
-        // 5. Franka Hand: only flip when the closure clearly crosses a threshold. Computed for both
+        // 6. Franka Hand: only flip when the closure clearly crosses a threshold. Computed for both
         //    gripper types, so switching the type never starts from a stale state.
         if (Output >= s.frankaCloseThreshold)
             FrankaClosed = true;
         else if (Output <= s.frankaOpenThreshold)
             FrankaClosed = false;
 
+        Remember(source, hold, time);
+    }
+
+    private void Remember(GripperInputSource source, SystemGestureHold hold, float time)
+    {
         lastValidSource = source;
+        lastValidHold = hold;
         lastValidTime = time;
+    }
+
+    // Same rule as the XRI MetaSystemGestureDetector sample: the gesture starts when the palm faces the headset
+    // and ends when the aim is valid again (hand turned away) or, once the palm has turned, the pinch is released
+    private void UpdateSystemGesture(MetaAimFlags flags)
+    {
+        if ((flags & MetaAimFlags.DominantHand) != 0)
+            systemMenuHand = Handedness;
+
+        if ((flags & (MetaAimFlags.SystemGesture | MetaAimFlags.MenuPressed)) != 0)
+            SystemGestureActive = true;
+        else if ((flags & MetaAimFlags.Valid) != 0)
+            SystemGestureActive = false;
+        else
+            SystemGestureActive = SystemGestureActive && (flags & MetaAimFlags.IndexPinching) != 0;
     }
 
     private bool TryReadHand(XRHandSubsystem hands, GripperSignalSettings s, out float measure, out float closure)
@@ -285,17 +357,17 @@ public class GripperChannel : IDisposable
         return true;
     }
 
-    private float ReadMetaAim(out bool systemGesture)
+    // Meta Hand Tracking Aim flags of this hand (None if unavailable); also updates MetaPinchStrength
+    private MetaAimFlags ReadMetaAim()
     {
-        systemGesture = false;
+        MetaPinchStrength = float.NaN;
         MetaAimHand aim = Handedness == Handedness.Left ? MetaAimHand.left : MetaAimHand.right;
         if (aim == null || !aim.added)
-            return float.NaN;
+            return MetaAimFlags.None;
 
         var flags = (MetaAimFlags)aim.aimFlags.ReadValue();
-        systemGesture = (flags & MetaAimFlags.SystemGesture) != 0;
-        if ((flags & MetaAimFlags.Computed) == 0)
-            return float.NaN;
-        return aim.pinchStrengthIndex.ReadValue();
+        if ((flags & MetaAimFlags.Computed) != 0)
+            MetaPinchStrength = aim.pinchStrengthIndex.ReadValue();
+        return flags;
     }
 }

@@ -1,7 +1,7 @@
 # 夹爪遥操作方案：Quest 3 → GARMI 双手夹爪
 
 > 状态：**Unity 端已实现，未上真机测试；GARMI 侧在 GARMI 的 ROS 2 仓库中开发** · 2026-11-27
-> 话题与消息格式见 **[Gripper_ROS_Interface.md](Gripper_ROS_Interface.md)**（接口 v1）
+> 话题与消息格式见 **[Gripper_ROS_Interface.md](Gripper_ROS_Interface.md)**（接口 v1.1）
 
 ---
 
@@ -128,7 +128,22 @@ curl    = mean( CalculateFingerShape(finger, FullCurl).TryGetFullCurl )   // Ind
 closure = InverseLerp(graspOpenCurl, graspClosedCurl, curl)              // 默认 0.15 → 0，0.85 → 1
 ```
 
-**手无效的条件**（任一即视为无输入）：`isTracked` 为假；所需关节取不到；`MetaAimHand.aimFlags` 含 `SystemGesture`（掌心朝自己捏合 = 呼出 Meta 菜单）。
+**手无效的条件**（任一即视为无输入）：`isTracked` 为假；所需关节取不到。
+
+**Meta 系统手势**：掌心朝向头显时会出现图标，此时捏合 = 打开菜单，捏住不放 = 重置视野。这是系统级手势，由系统直接处理，跟 app 读不读手的信号无关，所以菜单和重置视野总能正常使用。app 这边只需要保证这次捏合不会动到夹爪，同时**不中断手的信号**：
+
+| 手 | 掌心朝向头显时 |
+|---|---|
+| 非惯用手（默认左手，☰ 图标） | 它的捏合只是 app 的菜单键（本 app 没有用到）→ **不做任何限制** |
+| 惯用手（默认右手，Meta 图标），捏合模式 | **只能张开、不能闭合**。菜单捏合本身就是一次闭合捏合；如果等系统识别出捏合（指尖已经碰上）再拦，夹爪早已合上了 |
+| 惯用手，握拳模式 | 只在系统**识别到菜单捏合**（`IndexPinching`）时保持输出；握拳、张手照常控制 |
+
+- 惯用手由运行时通过 `MetaAimFlags.DominantHand` 告知（可在 Quest 设置里改），收到之前按右手处理。
+- 手势的开始与结束沿用 XRI 示例 `MetaSystemGestureDetector` 的规则：`SystemGesture` 置位时开始；`Valid` 置位（手转开）时结束；如果手已经转开但捏合还没松开，就等松开才结束。
+- 手势期间输入源仍然是捏合/握拳，输入曲线连续不断。面板第二行显示 `menu pose: open only` 或 `menu pinch: held`，曲线上对应时段为橙色底。
+- 手势结束时，如果手的值和保持值相差较大，走接管逻辑（`match 0.xx`），不会跳变。
+- 菜单打开后 app 失去输入焦点，两只手都变成无输入，输出保持；菜单关闭后走接管逻辑。
+- `guardSystemGesture = false` 可完全关闭这个限制。代价是：惯用手在捏合模式下呼出菜单时，夹爪会跟着合上。
 
 ### 4.3 输入源自动切换（仲裁）
 
@@ -164,6 +179,7 @@ raw → 标定映射(仅手) → 1€ 滤波(仅手) → 死区重映射 → 接
 | `catchOnSourceChange` / `catchTolerance` | true / 0.08 | 接管逻辑 |
 | `reacquireGraceSeconds` | 0.3 s | 同一来源短于此的丢失视为抖动，恢复后不需要接管 |
 | `frankaCloseThreshold` / `frankaOpenThreshold` | 0.7 / 0.3 | Franka 开/合迟滞 |
+| `guardSystemGesture` | true | 惯用手的 Meta 菜单/重置视野捏合不会动到夹爪（见 4.2） |
 
 ### 4.5 手部模式与夹爪类型的切换
 
@@ -183,7 +199,7 @@ raw → 标定映射(仅手) → 1€ 滤波(仅手) → 死区重映射 → 接
 
 ### 4.7 VR 面板
 
-挂在 XR Origin 下，默认位于前方 0.5 m、离地 0.85 m、面朝用户上仰 45°（低于视线，正常操作时射线扫不到；Quest 重新居中后也会回到前方）。大小 0.56 × 0.55 m（关闭曲线后 0.56 × 0.4 m），位置可在 Inspector 中调。
+挂在 XR Origin 下，默认位于前方 0.5 m、离地 1.0 m，面朝用户上仰 40°（低于视线；Quest 重新居中后也会回到前方）。大小 0.56 × 0.55 m（关闭曲线后 0.56 × 0.4 m）。位置在 Inspector 中调整（`GripperTeleopPanel` → `Local Position` / `Local Euler Angles`）。场景中保存的值优先于脚本里的默认值，改脚本默认值不会生效。
 
 ```
                     Gripper teleop
@@ -202,7 +218,7 @@ Teleop off: nothing is sent to the grippers
 ┌ R Franka Hand  NOT SENT: teleop off ─────────────────────────────────┐
 │   ...                                                                │
 └──────────────────────────────────────────────────────────────────────┘
-== input   == sent   == not sent      band: ctrl pinch grasp none   last 6 s
+== input   == sent   == not sent   ## menu   band: ctrl pinch grasp none   6 s
  [L hand: Pinch  ]  [        ]  [R hand: Grasp  ]
  [L: qb SoftHand ]  [Teleop: ]  [R: Franka Hand ]
                     [  OFF   ]
@@ -222,6 +238,7 @@ Teleop off: nothing is sent to the grippers
 | 灰色线 | 计算出了命令但没发（遥操作关、未连接 ROS…） | 为什么没发 |
 | 底部色带 | 输入源：蓝 = 手柄，绿 = 捏合，紫 = 握拳，红 = 无 | 输入源切换是否正确 |
 | 细横线 | 0 和 1；Franka 侧另有橙色的开/合阈值线（0.3 / 0.7） | Franka 何时翻转 |
+| 橙色底 | 输出被 Meta 系统手势限制（捏合：只张不合；握拳：保持） | 是不是菜单手势挡住了控制 |
 | 曲线标签 | `sent 0.78  50 Hz  -> qb_softhand/command`（实测发布频率 + 话题），或 `NOT SENT: teleop off / ROS not connected / no input yet` | 发布频率、话题、没发的原因 |
 
 青色和黄色分开、黄色在追青色 = 正在限速或等待接管（`match`）。“sent” 指已交给 ROS-TCP-Connector；若 ROS 连接出错，标签末尾会显示 `(ROS connection error)`。Inspector 中 `Show Signal Plots` 可关闭曲线。
@@ -273,7 +290,7 @@ Teleop off: nothing is sent to the grippers
 3. 夹爪类型只能在遥操作关闭时修改；每个驱动节点只订阅自己类型的话题
 4. 物理行程限制和力/速度参数只在 GARMI 侧
 5. 首条命令不受 Unity 限速约束 → GARMI 侧速度/力按最保守值起步
-6. 过滤 Meta 系统手势（`MetaAimFlags.SystemGesture`）
+6. Meta 系统手势：惯用手在捏合模式下掌心朝向头显时只张不合，握拳模式下只在菜单捏合时保持；非惯用手不限制（见 4.2）
 7. 急停按钮始终在可及范围内
 
 ---
@@ -283,7 +300,7 @@ Teleop off: nothing is sent to the grippers
 - [x] Unity：两路扳机 + 手追踪（捏合/握拳）+ 仲裁 + 接管 + 限速 + 保持 + 使能 + VR 面板 + 状态话题
 - [x] Unity：qb SoftHand / Franka Hand 两种夹爪，每侧在 VR 中切换，按类型分话题
 - [x] Unity：VR 面板中的信号曲线（检测到的输入 vs 实际发出的命令 + 输入源），用于调试
-- [x] 接口文档 v1（[Gripper_ROS_Interface.md](Gripper_ROS_Interface.md)）
+- [x] 接口文档 v1.1（[Gripper_ROS_Interface.md](Gripper_ROS_Interface.md)）
 - [ ] Unity：重新编译、检查 Inspector、Build APK
 - [ ] P0 / P0b 测试与标定
 - [ ] GARMI 仓库：qb 节点、Franka 节点（按接口文档 §5）→ P1
@@ -300,6 +317,6 @@ Teleop off: nothing is sent to the grippers
 | 手是否追踪 | `XRHand.isTracked` |
 | 关节位姿 | `hand.GetJoint(XRHandJointID.ThumbTip).TryGetPose(out Pose p)`（`IndexTip` 同理） |
 | 手指弯曲 | `hand.CalculateFingerShape(XRHandFingerID.Middle, XRFingerShapeTypes.FullCurl).TryGetFullCurl(out float c)`（`UnityEngine.XR.Hands.Gestures`） |
-| Meta 捏合值 / 标志 | `MetaAimHand.left / .right` → `.pinchStrengthIndex`、`.aimFlags`（`MetaAimFlags.SystemGesture` / `Computed`） |
+| Meta 捏合值 / 标志 | `MetaAimHand.left / .right` → `.pinchStrengthIndex`、`.aimFlags`（`MetaAimFlags.SystemGesture` / `DominantHand` / `IndexPinching` / `Valid` / `Computed`） |
 | 扳机 | `new InputAction(..., "<XRController>{LeftHand}/{Trigger}")`，追踪 `<XRController>{LeftHand}/isTracked` |
 | 发布 | `ros.RegisterPublisher<Float64Msg>(topic)` / `BoolMsg` / `UInt8Msg` / `StringMsg`（`RosMessageTypes.Std`） |
