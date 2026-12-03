@@ -1,6 +1,6 @@
 # 夹爪遥操作 ROS 接口：Quest 3 → GARMI
 
-> 接口版本 **v1.1** · 2026-12-03
+> 接口版本 **v1.2** · 2026-12-03
 > Unity 端实现：`Assets/GripperTeleop/GripperTeleopPublisher.cs`（本仓库）
 > GARMI 端实现：在 GARMI 的 ROS 2 仓库中开发（不在本仓库）
 
@@ -67,7 +67,11 @@ bool data       # true = 闭合（grasp），false = 张开（open）
 ```
 
 - 这是一个**状态**，以 50 Hz 持续发布。GARMI 侧应在**值变化时（边沿）**执行动作，重复的相同值只当作心跳。
-- 由同一个闭合度经迟滞得到：闭合度 ≥ 0.7 → `true`，≤ 0.3 → `false`，在两者之间保持上一个状态（阈值可在 Unity 中修改）。
+- 由同一个闭合度经阈值得到，有两种模式，操作者在 VR 面板上按侧选择（遥操作开着时不能切换）：
+  - **Latch**（默认）：闭合度 ≥ 0.8 → `true`，≤ 0.2 → `false`，两者之间保持上一个状态。
+  - **Hold**：闭合度 ≥ 0.8 → `true`，≤ 0.65 → `false`，即操作者手一放松就张开。
+  - 阈值可在 Unity 中修改。GARMI 侧不需要知道当前是哪种模式，处理方式完全相同（边沿触发）。
+  - Hold 模式下开/合会更频繁，GARMI 侧需要能正确处理“动作还没执行完就来了新边沿”的情况（见 §5.3）。
 - 抓取力、速度、张开宽度**不由 Unity 发送**，由 GARMI 侧参数决定。
 
 ### 3.3 `<ns>/teleop_source` — `std_msgs/UInt8`
@@ -171,7 +175,9 @@ ros2 topic echo /garmi/left_gripper/teleop_source
 | `statusHeartbeatHz` | 2 | `teleop_source`、`gripper_type` 的心跳频率 |
 | `defaultLeftGripper` / `defaultRightGripper` | `QbSoftHand` | 首次启动时的夹爪类型；之后沿用 VR 面板中的选择 |
 | `signal.maxRatePerSecond` | 3.0 | qb 闭合度的最大变化率 |
-| `signal.frankaCloseThreshold` / `frankaOpenThreshold` | 0.7 / 0.3 | Franka 开/合的迟滞阈值 |
+| `signal.frankaCloseThreshold` / `frankaOpenThreshold` | 0.8 / 0.2 | Franka 合（两种模式）/ Latch 模式的开 |
+| `signal.frankaHoldReleaseThreshold` | 0.65 | Franka Hold 模式的开 |
+| `defaultLeftFrankaMode` / `defaultRightFrankaMode` | `Latch` | 首次启动时的 Franka 模式；之后沿用 VR 面板中的选择 |
 
 ---
 
@@ -181,3 +187,4 @@ ros2 topic echo /garmi/left_gripper/teleop_source
 |---|---|---|
 | v1 | 2026-11-27 | 初版：qb SoftHand（Float64 闭合度）与 Franka Hand（Bool 开/合）按类型分话题；`teleop_source`、`gripper_type` 状态话题 |
 | v1.1 | 2026-12-03 | 话题和消息类型不变。Meta 系统手势不再让 `teleop_source` 变为 `0`；只有惯用手受限（捏合模式只张不合，握拳模式在菜单捏合时保持） |
+| v1.2 | 2026-12-03 | 消息格式不变。Franka 阈值默认改为 0.8 / 0.2（原 0.7 / 0.3），开/合不再那么灵敏；新增 Hold 模式（≤ 0.65 即张开），可在 VR 面板中按侧切换 |

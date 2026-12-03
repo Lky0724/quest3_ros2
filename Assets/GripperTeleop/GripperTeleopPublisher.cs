@@ -19,6 +19,8 @@ public class GripperTeleopPublisher : MonoBehaviour
     private const string RightModeKey = "GripperTeleop.RightHandMode";
     private const string LeftTypeKey = "GripperTeleop.LeftGripperType";
     private const string RightTypeKey = "GripperTeleop.RightGripperType";
+    private const string LeftFrankaModeKey = "GripperTeleop.LeftFrankaMode";
+    private const string RightFrankaModeKey = "GripperTeleop.RightFrankaMode";
 
     [Header("ROS")]
     [Tooltip("ROSConnection of the control endpoint (port 10001). If empty, the ROSConnection on port 10001 in the scene is used.")]
@@ -41,6 +43,10 @@ public class GripperTeleopPublisher : MonoBehaviour
     [Tooltip("Used until chosen on the VR panel; that choice is remembered across app starts")]
     public GripperType defaultLeftGripper = GripperType.QbSoftHand;
     public GripperType defaultRightGripper = GripperType.QbSoftHand;
+    [Tooltip("Franka Hand only. Latch: close / open at the two thresholds. Hold: open as soon as the hand loosens. " +
+             "Used until chosen on the VR panel; that choice is remembered across app starts")]
+    public FrankaGraspMode defaultLeftFrankaMode = FrankaGraspMode.Latch;
+    public FrankaGraspMode defaultRightFrankaMode = FrankaGraspMode.Latch;
     public GripperSignalSettings signal = new GripperSignalSettings();
 
     public GripperChannel Left { get; private set; }
@@ -77,13 +83,15 @@ public class GripperTeleopPublisher : MonoBehaviour
 
     void Awake()
     {
-        // Both enums have the values 0 and 1
+        // All three enums have the values 0 and 1
         Left = new GripperChannel(Handedness.Left,
             (HandTrackingMode)Load(LeftModeKey, (int)defaultLeftHandMode),
-            (GripperType)Load(LeftTypeKey, (int)defaultLeftGripper));
+            (GripperType)Load(LeftTypeKey, (int)defaultLeftGripper),
+            (FrankaGraspMode)Load(LeftFrankaModeKey, (int)defaultLeftFrankaMode));
         Right = new GripperChannel(Handedness.Right,
             (HandTrackingMode)Load(RightModeKey, (int)defaultRightHandMode),
-            (GripperType)Load(RightTypeKey, (int)defaultRightGripper));
+            (GripperType)Load(RightTypeKey, (int)defaultRightGripper),
+            (FrankaGraspMode)Load(RightFrankaModeKey, (int)defaultRightFrankaMode));
         TeleopEnabled = enableOnStart;
     }
 
@@ -202,6 +210,23 @@ public class GripperTeleopPublisher : MonoBehaviour
         GripperType current = GetChannel(handedness).GripperType;
         return SetGripperType(handedness,
             current == GripperType.QbSoftHand ? GripperType.FrankaHand : GripperType.QbSoftHand);
+    }
+
+    // Only while teleop is off: switching latch -> hold with a half-open hand would open a gripper that holds something
+    public bool SetFrankaMode(Handedness handedness, FrankaGraspMode mode)
+    {
+        if (TeleopEnabled)
+            return false;
+        GetChannel(handedness).FrankaMode = mode;
+        Save(handedness == Handedness.Left ? LeftFrankaModeKey : RightFrankaModeKey, (int)mode);
+        return true;
+    }
+
+    public bool ToggleFrankaMode(Handedness handedness)
+    {
+        FrankaGraspMode current = GetChannel(handedness).FrankaMode;
+        return SetFrankaMode(handedness,
+            current == FrankaGraspMode.Latch ? FrankaGraspMode.Hold : FrankaGraspMode.Latch);
     }
 
     private void PublishCommand(GripperChannel channel, SideTopics topics)

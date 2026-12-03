@@ -1,7 +1,7 @@
 # 夹爪遥操作方案：Quest 3 → GARMI 双手夹爪
 
 > 状态：**Unity 端已实现，未上真机测试；GARMI 侧在 GARMI 的 ROS 2 仓库中开发** · 2026-11-27
-> 话题与消息格式见 **[Gripper_ROS_Interface.md](Gripper_ROS_Interface.md)**（接口 v1.1）
+> 话题与消息格式见 **[Gripper_ROS_Interface.md](Gripper_ROS_Interface.md)**（接口 v1.2）
 
 ---
 
@@ -87,7 +87,7 @@ float64 data                      MultiArrayLayout layout   # dim[] + data_offse
 
 ### 3.3 Franka：为什么是 `std_msgs/Bool` 开/合
 
-Franka Hand 不能流式跟随位置：每个动作是一次 `Move` / `Grasp` action，执行完才能接下一个。50 Hz 的连续值没有意义，所以 Unity 端对闭合度做迟滞（≥ 0.7 合，≤ 0.3 开），只发开/合状态；GARMI 侧在**边沿**触发 `Grasp` / `Move`。抓取力、速度、张开宽度由 GARMI 侧参数决定。
+Franka Hand 不能流式跟随位置：每个动作是一次 `Move` / `Grasp` action，执行完才能接下一个。50 Hz 的连续值没有意义，所以 Unity 端用阈值把闭合度转成开/合状态（两种模式：Latch / Hold，见 4.3），只发这个状态；GARMI 侧在**边沿**触发 `Grasp` / `Move`。抓取力、速度、张开宽度由 GARMI 侧参数决定。
 
 ---
 
@@ -96,7 +96,7 @@ Franka Hand 不能流式跟随位置：每个动作是一次 `Move` / `Grasp` ac
 | 文件 | 作用 |
 |---|---|
 | `GripperTeleopPublisher.cs` | MonoBehaviour，**一个组件管两只手**：持有左右两个 `GripperChannel`；按每侧的夹爪类型以 50 Hz 发布对应的 command；发布 `teleop_source`、`gripper_type`；使能开关；手部模式和夹爪类型存入 `PlayerPrefs` |
-| `GripperChannel.cs` | 每只手一个（纯 C# 类）：读扳机 / 手、仲裁、信号处理链、Franka 迟滞。内含 `GripperSignalSettings`（全部可调参数）、`HandTrackingMode`、`GripperInputSource`、`GripperType` |
+| `GripperChannel.cs` | 每只手一个（纯 C# 类）：读扳机 / 手、仲裁、信号处理链、Franka 迟滞。内含 `GripperSignalSettings`（全部可调参数）、`HandTrackingMode`、`GripperInputSource`、`GripperType`、`FrankaGraspMode`、`SystemGestureHold` |
 | `GripperTeleopPanel.cs` | VR 内面板（运行时生成的 world-space Canvas）：状态显示 + 每侧一条信号曲线 + 5 个按钮。`[RequireComponent]` 会自动带上 Publisher |
 | `GripperSignalPlot.cs` | 调试用滚动曲线：检测到的输入 vs 实际发出的命令 + 输入源色带（见 §4.7） |
 | `OneEuroFilter.cs` | 1€ 滤波器 |
@@ -167,7 +167,25 @@ raw → 标定映射(仅手) → 1€ 滤波(仅手) → 死区重映射 → 接
 
 **接管（catch）**：输入源变化（手柄 ↔ 手、捏合 ↔ 握拳），或同一来源丢失超过 `reacquireGraceSeconds` 后恢复时，输出保持不动，直到新输入“追上”当前值（差值 ≤ `catchTolerance`，或从另一侧穿过）才重新跟随。例：用手捏着物体（0.8）→ 拿起手柄（扳机为 0）时夹爪不会张开，要把扳机按到约 0.8 才接管。等待期间面板显示 `match 0.xx`。
 
-**Franka 迟滞**：闭合度 ≥ `frankaCloseThreshold`（0.7）→ 合，≤ `frankaOpenThreshold`（0.3）→ 开，中间保持。两种类型都会持续计算，所以切换类型不会从过期的状态开始。
+**Franka 开/合（两种模式，每侧在 VR 面板上切换）**：
+
+| 模式 | 合 | 开 | 用法 |
+|---|---|---|---|
+| **Latch**（阈值切换，默认） | 闭合度 ≥ `frankaCloseThreshold`（0.8） | 闭合度 ≤ `frankaOpenThreshold`（0.2） | 合上以后手可以放松，要明显张开才会开 |
+| **Hold**（保持抓握） | 闭合度 ≥ `frankaCloseThreshold`（0.8） | 闭合度 ≤ `frankaHoldReleaseThreshold`（0.65） | 要一直抓着，手一放松夹爪就张开 |
+
+按默认标定，两种阈值对应的手部动作如下：
+
+| | 合 | Latch 开 | Hold 开 |
+|---|---|---|---|
+| 捏合（指尖距离） | ≤ 约 3.0 cm | ≥ 约 6.5 cm | ≥ 约 3.9 cm |
+| 扳机 | ≥ 约 0.77 | ≤ 约 0.23 | ≤ 约 0.64 |
+| 握拳（弯曲度） | ≥ 约 0.69 | ≤ 约 0.31 | ≤ 约 0.59 |
+
+- Hold 的释放阈值要比闭合阈值低一些，否则追踪抖动会让夹爪来回开合。
+- 两种模式下，**手丢失时都保持当前状态**（Hold 模式也不会因为手离开视野而张开）。手回来时走接管逻辑。
+- Franka 模式和夹爪类型一样，**只能在遥操作关闭时切换**：否则在手半张开时从 Latch 切到 Hold，会让正夹着东西的夹爪立即张开。
+- 两种夹爪类型的开/合状态都会持续计算，所以切换类型时不会从过期的状态开始。
 
 | 参数（`GripperSignalSettings`） | 默认值 | 说明 |
 |---|---|---|
@@ -178,17 +196,18 @@ raw → 标定映射(仅手) → 1€ 滤波(仅手) → 死区重映射 → 接
 | `maxRatePerSecond` | 3.0 /s | 限速（全行程约 0.33 s） |
 | `catchOnSourceChange` / `catchTolerance` | true / 0.08 | 接管逻辑 |
 | `reacquireGraceSeconds` | 0.3 s | 同一来源短于此的丢失视为抖动，恢复后不需要接管 |
-| `frankaCloseThreshold` / `frankaOpenThreshold` | 0.7 / 0.3 | Franka 开/合迟滞 |
+| `frankaCloseThreshold` / `frankaOpenThreshold` | 0.8 / 0.2 | Franka 合（两种模式）/ Latch 模式的开；两值差得越大越不灵敏 |
+| `frankaHoldReleaseThreshold` | 0.65 | Franka Hold 模式的开：越接近 0.8 越灵敏 |
 | `guardSystemGesture` | true | 惯用手的 Meta 菜单/重置视野捏合不会动到夹爪（见 4.2） |
 
 ### 4.5 手部模式与夹爪类型的切换
 
-| | 手部模式（捏合 ↔ 握拳） | 夹爪类型（qb SoftHand ↔ Franka Hand） |
+| | 手部模式（捏合 ↔ 握拳） | 夹爪类型（qb SoftHand ↔ Franka Hand） | Franka 模式（Latch ↔ Hold） |
 |---|---|---|
-| 范围 | 每只手独立 | 每侧独立 |
-| 何时可切换 | 随时（走接管逻辑，不跳变） | **只在遥操作关闭时**（按钮变灰；类型必须与实际装的夹爪一致，不允许运行中切换） |
-| 初始值 | Inspector `defaultLeft/RightHandMode` | Inspector `defaultLeft/RightGripper` |
-| 保存 | `PlayerPrefs`，下次启动沿用 | 同左 |
+| 范围 | 每只手独立 | 每侧独立 | 每侧独立，只对 Franka Hand 有效 |
+| 何时可切换 | 随时（走接管逻辑，不跳变） | **只在遥操作关闭时**（按钮变灰；类型必须与实际装的夹爪一致，不允许运行中切换） | **只在遥操作关闭时**，且该侧类型为 Franka Hand |
+| 初始值 | Inspector `defaultLeft/RightHandMode` | Inspector `defaultLeft/RightGripper` | Inspector `defaultLeft/RightFrankaMode` |
+| 保存 | `PlayerPrefs`，下次启动沿用 | 同左 | 同左 |
 
 ### 4.6 发布与使能
 
@@ -199,7 +218,7 @@ raw → 标定映射(仅手) → 1€ 滤波(仅手) → 死区重映射 → 接
 
 ### 4.7 VR 面板
 
-挂在 XR Origin 下，默认位于前方 0.5 m、离地 1.0 m，面朝用户上仰 40°（低于视线；Quest 重新居中后也会回到前方）。大小 0.56 × 0.55 m（关闭曲线后 0.56 × 0.4 m）。位置在 Inspector 中调整（`GripperTeleopPanel` → `Local Position` / `Local Euler Angles`）。场景中保存的值优先于脚本里的默认值，改脚本默认值不会生效。
+挂在 XR Origin 下，默认位于前方 0.5 m、离地 1.0 m，面朝用户上仰 40°（低于视线；Quest 重新居中后也会回到前方）。大小 0.56 × 0.61 m（关闭曲线后 0.56 × 0.47 m）。位置在 Inspector 中调整（`GripperTeleopPanel` → `Local Position` / `Local Euler Angles`）。场景中保存的值优先于脚本里的默认值，改脚本默认值不会生效。
 
 ```
                     Gripper teleop
@@ -219,13 +238,15 @@ Teleop off: nothing is sent to the grippers
 │   ...                                                                │
 └──────────────────────────────────────────────────────────────────────┘
 == input   == sent   == not sent   ## menu   band: ctrl pinch grasp none   6 s
+ [L Franka: Latch]              [R Franka: Hold ]
  [L hand: Pinch  ]  [        ]  [R hand: Grasp  ]
  [L: qb SoftHand ]  [Teleop: ]  [R: Franka Hand ]
                     [  OFF   ]
 ```
 
 - 左列按钮管左侧，右列管右侧，中间是使能开关
-- 状态文字第一行：`CTRL` / `PINCH` / `GRASP` / `HOLD`（保持中，第二行显示已保持秒数）；Franka 侧在数值后显示当前 `OPEN` / `CLOSE`
+- 第一行是 Franka 模式（Latch / Hold），只有该侧类型为 Franka Hand 且遥操作关闭时可点
+- 状态文字第一行：`CTRL` / `PINCH` / `GRASP` / `NONE`（无输入、输出保持中，第二行显示已保持秒数）；Franka 侧在数值后显示当前 `OPEN` / `CLOSE`
 - `match 0.xx`：正在等待接管
 - 文字全部为英文：TMP 默认字体没有中文字形
 
@@ -237,7 +258,7 @@ Teleop off: nothing is sent to the grippers
 | 黄色线 | **实际发布给 ROS 的命令**（qb：闭合度；Franka：0 = 开，1 = 合） | 有没有发出去、发的是什么 |
 | 灰色线 | 计算出了命令但没发（遥操作关、未连接 ROS…） | 为什么没发 |
 | 底部色带 | 输入源：蓝 = 手柄，绿 = 捏合，紫 = 握拳，红 = 无 | 输入源切换是否正确 |
-| 细横线 | 0 和 1；Franka 侧另有橙色的开/合阈值线（0.3 / 0.7） | Franka 何时翻转 |
+| 细横线 | 0 和 1；Franka 侧另有橙色的开/合阈值线（Latch：0.2 / 0.8，Hold：0.65 / 0.8） | Franka 何时翻转 |
 | 橙色底 | 输出被 Meta 系统手势限制（捏合：只张不合；握拳：保持） | 是不是菜单手势挡住了控制 |
 | 曲线标签 | `sent 0.78  50 Hz  -> qb_softhand/command`（实测发布频率 + 话题），或 `NOT SENT: teleop off / ROS not connected / no input yet` | 发布频率、话题、没发的原因 |
 
@@ -276,7 +297,7 @@ Teleop off: nothing is sent to the grippers
 
 | 阶段 | 内容 | 通过标准 |
 |---|---|---|
-| **P0：只有 Unity** | GARMI 侧不启动夹爪节点。先看面板上的信号曲线（青色 = 检测到、黄色 = 已发出），头显连上后在面板上使能，再用 `ros2 topic hz / echo` 在 GARMI 侧核对 command 和状态话题（命令见接口文档 §6） | 使能前什么都不发；使能后每侧只有当前类型的 command 话题约 50 Hz；qb 数值跟随输入、Franka 只在越过阈值时翻转；手柄 ↔ 手自动切换、`teleop_source` 正确；手离开视野 → `HOLD` 且值不变；换来源时出现 `match` 并在追上后接管；遥操作开着时类型按钮不可点；关掉后切换类型，`gripper_type` 和 command 话题随之切换 |
+| **P0：只有 Unity** | GARMI 侧不启动夹爪节点。先看面板上的信号曲线（青色 = 检测到、黄色 = 已发出），头显连上后在面板上使能，再用 `ros2 topic hz / echo` 在 GARMI 侧核对 command 和状态话题（命令见接口文档 §6） | 使能前什么都不发；使能后每侧只有当前类型的 command 话题约 50 Hz；qb 数值跟随输入、Franka 只在越过阈值时翻转；手柄 ↔ 手自动切换、`teleop_source` 正确；手离开视野 → `NONE` 且值不变；Franka 的 Latch / Hold 两种模式开合点正确；换来源时出现 `match` 并在追上后接管；遥操作开着时类型按钮不可点；关掉后切换类型，`gripper_type` 和 command 话题随之切换 |
 | **P0b：标定** | 看面板上的 `cm` / `curl` 读数，把张开/闭合时的实际值填进 `Signal`，重新打包 | 两种模式都能稳定到 0 和 1；Franka 开/合手感合适（必要时调阈值） |
 | **P1：GARMI 侧节点** | 在 GARMI 仓库中实现后，先用 `ros2 topic pub` 模拟 app（接口文档 §6），再接头显 | 映射正确；超时保持、不张开；Franka 只在边沿动作 |
 | **P2：装在机器人上** | **最低速度/力**起步，急停在手边，先不夹物体，再夹软物体 | 全开/全闭到位；追踪丢失、换输入源、断网时夹爪保持；左右互不干扰；与头部控制同时运行正常 |
@@ -300,7 +321,7 @@ Teleop off: nothing is sent to the grippers
 - [x] Unity：两路扳机 + 手追踪（捏合/握拳）+ 仲裁 + 接管 + 限速 + 保持 + 使能 + VR 面板 + 状态话题
 - [x] Unity：qb SoftHand / Franka Hand 两种夹爪，每侧在 VR 中切换，按类型分话题
 - [x] Unity：VR 面板中的信号曲线（检测到的输入 vs 实际发出的命令 + 输入源），用于调试
-- [x] 接口文档 v1.1（[Gripper_ROS_Interface.md](Gripper_ROS_Interface.md)）
+- [x] 接口文档 v1.2（[Gripper_ROS_Interface.md](Gripper_ROS_Interface.md)）
 - [ ] Unity：重新编译、检查 Inspector、Build APK
 - [ ] P0 / P0b 测试与标定
 - [ ] GARMI 仓库：qb 节点、Franka 节点（按接口文档 §5）→ P1

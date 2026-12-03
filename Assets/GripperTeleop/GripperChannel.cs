@@ -26,6 +26,13 @@ public enum GripperType
     FrankaHand = 1,  // open / close only, std_msgs/Bool on .../franka_hand/command
 }
 
+// How the closure becomes the Franka Hand's open / close command
+public enum FrankaGraspMode
+{
+    Latch = 0,  // close above frankaCloseThreshold, open below frankaOpenThreshold, keep the state in between
+    Hold = 1,   // close above frankaCloseThreshold, open as soon as the hand loosens below frankaHoldReleaseThreshold
+}
+
 // How the Meta system gesture limits a hand's output. Only the hand that owns the Meta menu is affected
 // (the dominant hand); the other hand's palm pinch is just the app's menu button and is not blocked.
 public enum SystemGestureHold
@@ -92,10 +99,18 @@ public class GripperSignalSettings
     public bool guardSystemGesture = true;
 
     [Header("Franka Hand: open / close only, with hysteresis on the closure")]
-    [Tooltip("Closure at or above this commands close (grasp)")]
-    [Range(0.5f, 1f)] public float frankaCloseThreshold = 0.7f;
-    [Tooltip("Closure at or below this commands open")]
-    [Range(0f, 0.5f)] public float frankaOpenThreshold = 0.3f;
+    [Tooltip("Both modes: closure at or above this commands close (grasp)")]
+    [Range(0.5f, 1f)] public float frankaCloseThreshold = 0.8f;
+    [Tooltip("Latch mode: closure at or below this commands open (wider gap to the close threshold = less sensitive)")]
+    [Range(0f, 0.5f)] public float frankaOpenThreshold = 0.2f;
+    [Tooltip("Hold mode: closure at or below this commands open, so loosening the hand releases the gripper. " +
+             "Keep it a bit below the close threshold, or tracking noise toggles the gripper")]
+    [Range(0.3f, 1f)] public float frankaHoldReleaseThreshold = 0.65f;
+
+    public float FrankaReleaseThreshold(FrankaGraspMode mode)
+    {
+        return mode == FrankaGraspMode.Hold ? frankaHoldReleaseThreshold : frankaOpenThreshold;
+    }
 }
 
 // One hand → one gripper: reads the controller trigger or the tracked hand, picks the active
@@ -110,6 +125,7 @@ public class GripperChannel : IDisposable
     public Handedness Handedness { get; }
     public HandTrackingMode HandMode { get; set; }
     public GripperType GripperType { get; set; }
+    public FrankaGraspMode FrankaMode { get; set; }
 
     public GripperInputSource Source { get; private set; }
     // False until a source has been valid once; nothing is published before that
@@ -159,11 +175,13 @@ public class GripperChannel : IDisposable
     // Reported by the runtime through the DominantHand aim flag of the dominant hand; shared by both channels
     private static Handedness systemMenuHand = Handedness.Right;
 
-    public GripperChannel(Handedness handedness, HandTrackingMode handMode, GripperType gripperType)
+    public GripperChannel(Handedness handedness, HandTrackingMode handMode, GripperType gripperType,
+        FrankaGraspMode frankaMode)
     {
         Handedness = handedness;
         HandMode = handMode;
         GripperType = gripperType;
+        FrankaMode = frankaMode;
 
         string side = handedness == Handedness.Left ? "Left" : "Right";
         // <XRController> matches the Touch controllers only: the hand-tracking devices
@@ -287,11 +305,11 @@ public class GripperChannel : IDisposable
             Output = hold == SystemGestureHold.OpenOnly ? Mathf.Min(next, Output) : next;
         }
 
-        // 6. Franka Hand: only flip when the closure clearly crosses a threshold. Computed for both
-        //    gripper types, so switching the type never starts from a stale state.
+        // 6. Franka Hand: only flip when the closure crosses a threshold (latch: wide band, hold: release on
+        //    loosening). Computed for both gripper types, so switching the type never starts from a stale state.
         if (Output >= s.frankaCloseThreshold)
             FrankaClosed = true;
-        else if (Output <= s.frankaOpenThreshold)
+        else if (Output <= s.FrankaReleaseThreshold(FrankaMode))
             FrankaClosed = false;
 
         Remember(source, hold, time);

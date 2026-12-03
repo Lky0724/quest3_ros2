@@ -1706,6 +1706,9 @@ MonoBehaviour:
     catchOnSourceChange: 1
     catchTolerance: 0.08
     reacquireGraceSeconds: 0.3
+    guardSystemGesture: 1
+    frankaCloseThreshold: 0.8
+    frankaOpenThreshold: 0.2
 --- !u!1 &693932461
 GameObject:
   m_ObjectHideFlags: 0

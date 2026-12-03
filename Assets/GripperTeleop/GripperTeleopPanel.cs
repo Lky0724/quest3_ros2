@@ -8,8 +8,8 @@ using UnityEngine.XR.Hands;
 using UnityEngine.XR.Interaction.Toolkit.UI;
 
 // World-space panel for GripperTeleopPublisher: live status of both grippers, a scrolling plot per gripper
-// (detected input vs. command actually sent), a teleop on/off button, and per hand a pinch/grasp mode button
-// and a gripper type button (qb SoftHand / Franka Hand). Built at runtime and placed relative to the XR Origin,
+// (detected input vs. command actually sent), a teleop on/off button, and per hand a Franka mode button
+// (latch / hold), a pinch/grasp mode button and a gripper type button (qb SoftHand / Franka Hand). Built at runtime and placed relative to the XR Origin,
 // in front of the user below eye level, tilted up.
 // Labels are ASCII only: the default TMP font has no CJK glyphs.
 //
@@ -18,6 +18,7 @@ using UnityEngine.XR.Interaction.Toolkit.UI;
 //   [ left gripper plot  : input / sent / source ]
 //   [ right gripper plot : input / sent / source ]
 //   legend
+//   [L Franka: Hold]                [R Franka: Latch]
 //   [L hand: Pinch ]  [         ]  [R hand: Pinch ]
 //   [L: qb SoftHand]  [Teleop:ON]  [R: Franka Hand]
 [RequireComponent(typeof(GripperTeleopPublisher))]
@@ -27,7 +28,7 @@ public class GripperTeleopPanel : MonoBehaviour
     public Vector3 localPosition = new Vector3(0f, 1.0f, 0.5f);
     [Tooltip("Positive X tilts the panel's face up toward the user")]
     public Vector3 localEulerAngles = new Vector3(40f, 0f, 0f);
-    [Tooltip("World size of one canvas unit: 0.001 = 1 mm, so the panel is 0.56 m wide (0.55 m tall with plots, 0.4 m without)")]
+    [Tooltip("World size of one canvas unit: 0.001 = 1 mm, so the panel is 0.56 m wide (0.61 m tall with plots, 0.47 m without)")]
     public float unitSize = 0.001f;
     public float refreshInterval = 0.1f;
 
@@ -46,6 +47,7 @@ public class GripperTeleopPanel : MonoBehaviour
     private static readonly Color ModeColor = new Color(0.15f, 0.3f, 0.55f, 1f);
     private static readonly Color QbColor = new Color(0.1f, 0.45f, 0.45f, 1f);
     private static readonly Color FrankaColor = new Color(0.55f, 0.35f, 0.1f, 1f);
+    private static readonly Color HoldColor = new Color(0.55f, 0.15f, 0.35f, 1f);
 
     private sealed class SideControls
     {
@@ -53,6 +55,9 @@ public class GripperTeleopPanel : MonoBehaviour
         public TextMeshProUGUI TypeLabel;
         public Image TypeImage;
         public Button TypeButton;
+        public TextMeshProUGUI FrankaLabel;
+        public Image FrankaImage;
+        public Button FrankaButton;
     }
 
     private sealed class PlotView
@@ -164,7 +169,7 @@ public class GripperTeleopPanel : MonoBehaviour
         AppendChannel('R', publisher.Right);
         sb.Append("</mspace>");
         sb.Append(teleopOn
-            ? "<color=#aaaaaa>Gripper type is locked while teleop is on</color>"
+            ? "<color=#aaaaaa>Gripper type and Franka mode are locked while teleop is on</color>"
             : "<color=#aaaaaa>Teleop off: nothing is sent to the grippers</color>");
         statusText.text = sb.ToString();
 
@@ -182,6 +187,11 @@ public class GripperTeleopPanel : MonoBehaviour
         controls.TypeLabel.text = $"{side}: {channel.GripperType.DisplayName()}";
         controls.TypeImage.color = channel.GripperType == GripperType.QbSoftHand ? QbColor : FrankaColor;
         controls.TypeButton.interactable = !teleopOn;
+
+        // Only meaningful for a Franka Hand; locked while teleop is on like the type
+        controls.FrankaLabel.text = $"{side} Franka: {channel.FrankaMode}";
+        controls.FrankaImage.color = channel.FrankaMode == FrankaGraspMode.Hold ? HoldColor : FrankaColor;
+        controls.FrankaButton.interactable = !teleopOn && channel.GripperType == GripperType.FrankaHand;
     }
 
     private string RosStatus()
@@ -261,7 +271,7 @@ public class GripperTeleopPanel : MonoBehaviour
             case GripperInputSource.Controller: sb.Append("CTRL  "); break;
             case GripperInputSource.HandPinch: sb.Append("PINCH "); break;
             case GripperInputSource.HandGrasp: sb.Append("GRASP "); break;
-            default: sb.Append("<color=#ffaa00>HOLD</color>  "); break;
+            default: sb.Append("<color=#ffaa00>NONE</color>  "); break;
         }
 
         sb.Append('[');
@@ -317,7 +327,7 @@ public class GripperTeleopPanel : MonoBehaviour
         panel.AddComponent<TrackedDeviceGraphicRaycaster>();  // XRI rays and poke
 
         // Layout from the top: title, status, (plots, legend), buttons anchored at the bottom
-        float height = showSignalPlots ? 548f : 400f;
+        float height = showSignalPlots ? 613f : 465f;
         float top = height * 0.5f;
 
         var rect = (RectTransform)panel.transform;
@@ -356,6 +366,14 @@ public class GripperTeleopPanel : MonoBehaviour
         const float column = 185f;
         float row2 = -top + 40f;
         float row1 = row2 + 65f;
+        float row0 = row1 + 65f;
+
+        left.FrankaImage = CreateButton(panel.transform, "Left Franka Mode Button", new Vector2(-column, row0),
+            ButtonSize, () => publisher.ToggleFrankaMode(Handedness.Left), out left.FrankaLabel);
+        left.FrankaButton = left.FrankaImage.GetComponent<Button>();
+        right.FrankaImage = CreateButton(panel.transform, "Right Franka Mode Button", new Vector2(column, row0),
+            ButtonSize, () => publisher.ToggleFrankaMode(Handedness.Right), out right.FrankaLabel);
+        right.FrankaButton = right.FrankaImage.GetComponent<Button>();
 
         CreateButton(panel.transform, "Left Mode Button", new Vector2(-column, row1), ButtonSize,
             () => publisher.ToggleHandMode(Handedness.Left), out left.ModeLabel).color = ModeColor;

@@ -8,7 +8,7 @@ using UnityEngine.UI;
 //   grey          command computed but not sent (teleop off, not connected, ...)
 //   bottom band   input source: blue controller, green pinch, purple grasp, red none
 //   orange shade  output limited by the Meta menu gesture (pinch: open only, grasp: held)
-//   thin lines    0 and 1; orange: Franka open / close thresholds (Franka Hand only)
+//   thin lines    0 and 1; orange: Franka open (latch) or release (hold) / close thresholds (Franka Hand only)
 public class GripperSignalPlot
 {
     public const int Width = 300;  // number of samples shown
@@ -72,7 +72,7 @@ public class GripperSignalPlot
         column[ToY(1f)] = GridColor;
         if (channel.GripperType == GripperType.FrankaHand)
         {
-            column[ToY(settings.frankaOpenThreshold)] = ThresholdColor;
+            column[ToY(settings.FrankaReleaseThreshold(channel.FrankaMode))] = ThresholdColor;
             column[ToY(settings.frankaCloseThreshold)] = ThresholdColor;
         }
 
