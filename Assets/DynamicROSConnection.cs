@@ -8,6 +8,8 @@ public class DynamicROSConnection : MonoBehaviour
     [Header("UI Elements")]
     public TMP_InputField ipInputField; // 拖入你的输入框
     public Button connectButton;        // 拖入你的按钮
+    [Tooltip("Optional. If empty, a copy of the connect button labeled \"Disconnect\" is created next to it.")]
+    public Button disconnectButton;
 
     [Header("ROS Connections")]
     [Tooltip("ROSConnection for the image/video endpoint (e.g. port 10000).")]
@@ -23,6 +25,63 @@ public class DynamicROSConnection : MonoBehaviour
 
         // 2. 给按钮绑定点击事件
         connectButton.onClick.AddListener(OnConnectButtonClicked);
+
+        // 3. 断开按钮：没有在 Inspector 中指定时，复制连接按钮放在它右边
+        if (disconnectButton == null)
+            disconnectButton = CreateDisconnectButton();
+        disconnectButton.onClick.AddListener(OnDisconnectButtonClicked);
+    }
+
+    private void Update()
+    {
+        // 只有在连接（或正在尝试连接）时断开按钮才可点
+        disconnectButton.interactable = IsConnecting(imageConnection) || IsConnecting(controlConnection);
+    }
+
+    private void OnDisconnectButtonClicked()
+    {
+        // 先关掉夹爪遥操作：下次连接后必须在面板上重新打开，重连不会让夹爪自己动起来
+        var gripperTeleop = FindFirstObjectByType<GripperTeleopPublisher>();
+        if (gripperTeleop != null)
+            gripperTeleop.SetTeleopEnabled(false);
+
+        Disconnect(imageConnection);
+        Disconnect(controlConnection);
+    }
+
+    private static void Disconnect(ROSConnection ros)
+    {
+        if (ros == null || !ros.HasConnectionThread)
+            return;
+        Debug.Log($"Disconnecting {ros.name} from ROS");
+        ros.Disconnect();
+    }
+
+    private static bool IsConnecting(ROSConnection ros)
+    {
+        return ros != null && ros.HasConnectionThread;
+    }
+
+    private Button CreateDisconnectButton()
+    {
+        var connectRect = (RectTransform)connectButton.transform;
+        GameObject copy = Instantiate(connectButton.gameObject, connectRect.parent);
+        copy.name = "Disconnect Button";
+
+        var button = copy.GetComponent<Button>();
+        button.onClick = new Button.ButtonClickedEvent();  // don't inherit the connect button's listeners
+        if (button.targetGraphic != null)
+            button.targetGraphic.color = new Color(1f, 0.6f, 0.6f);
+        var label = copy.GetComponentInChildren<TMP_Text>();
+        if (label != null)
+            label.text = "Disconnect";
+
+        // Side by side, centered where the connect button was
+        float offset = connectRect.rect.width * 0.5f + 10f;
+        Vector2 center = connectRect.anchoredPosition;
+        connectRect.anchoredPosition = center + Vector2.left * offset;
+        ((RectTransform)copy.transform).anchoredPosition = center + Vector2.right * offset;
+        return button;
     }
 
     private void OnConnectButtonClicked()

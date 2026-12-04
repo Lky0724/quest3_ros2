@@ -10,7 +10,8 @@ Unity project for Meta Quest 3, built on the Unity XR VR template, that integrat
 
 ## Key scripts
 
-- `Assets/DynamicROSConnection.cs` — manages the ROS2 connection
+- `Assets/DynamicROSConnection.cs` — manages the ROS2 connection (Connect / Disconnect buttons on the IP panel)
+- `Assets/PlaceAboveVideo.cs` — keeps the IP panel above the head-locked video, placed from the head height at start and after a recenter
 - `Assets/HeadPoseToGarmiPublisher.cs` — publishes headset pose to the Garmi robot
 - `Assets/ROSStereoSubscriber.cs` — subscribes to and renders the stereo camera feed from ROS2
 - `Assets/VRNumpad.cs` — in-VR numeric input
